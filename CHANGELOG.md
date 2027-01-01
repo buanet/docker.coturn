@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Include the project license and Coturn attribution in the image at `/usr/share/licenses/buanet-coturn/LICENSE.md`.
+
 ## [4.19.2-r0-b2](https://github.com/buanet/docker.coturn/releases/tag/4.19.2-r0-b2) (2027-01-01)
 
 ### Before upgrading

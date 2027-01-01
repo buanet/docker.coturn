@@ -13,6 +13,8 @@ id=$(docker run -d --network "$network" --ip "$ip" -e EXTERNAL_IP_ADDRESS="$ip" 
     -e LISTENING_IP_ADDRESS="$ip" -e TURN_PORT=3479 \
     -e TURN_USERNAME=phone -e TURN_PASSWORD='test-only!42' -e DEBUG=true "$image")
 sleep 2
+docker exec "$id" cat /usr/share/licenses/buanet-coturn/LICENSE.md | cmp - LICENSE.md
+docker exec "$id" test -s /usr/share/licenses/coturn/LICENSE
 docker exec "$id" turnutils_stunclient -p 3479 "$ip"
 if docker exec "$id" turnutils_uclient -y -n 1 -u phone -w wrong -p 3479 "$ip"; then
     echo "Unexpected success with invalid credentials" >&2
