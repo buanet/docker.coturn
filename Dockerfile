@@ -1,16 +1,10 @@
-FROM coturn/coturn:4.6.3-r3
+FROM ghcr.io/coturn/coturn:4.19.2-r0
+ARG IMAGE_VERSION=local
+ENV IMAGE_VERSION=$IMAGE_VERSION
+LABEL org.opencontainers.image.source="https://github.com/buanet/docker.coturn" \
+      org.opencontainers.image.description="STUN and TURN for WebRTC phone systems with one account configured through environment variables" \
+      org.opencontainers.image.version="$IMAGE_VERSION"
 
-USER root:root
-
-COPY scripts /opt/scripts
-
-RUN apt-get update && apt-get upgrade -y \
-    && chmod 755 /opt/scripts/*.sh  \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
+COPY --chmod=755 scripts/coturn-startup.sh /usr/local/bin/coturn-startup
 USER nobody:nogroup
-
-ENTRYPOINT ["/opt/scripts/coturn-startup.sh"]
-
-CMD ["--no-stdout-log"]
+ENTRYPOINT ["/usr/local/bin/coturn-startup"]

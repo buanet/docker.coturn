@@ -1,270 +1,111 @@
-# Github action to build image (Tag: latest)
-name: Build Image (latest)
+name: Test and publish Coturn
 
 on:
-  release:
-    types: [prereleased]
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '42 23 * * *'
   workflow_dispatch:
+    inputs:
+      notes:
+        description: Changes and upgrade instructions for this image revision
+        type: string
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
-  create-build-number:
+  test:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
-    outputs:
-      build_number: ${{ steps.generate-build-number.outputs.build_number }}
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4.1.7
+      - uses: actions/checkout@v7
         with:
-          repository: 'buanet/docker.coturn'
-          token: ${{ secrets.ACTIONS_PAT }}
+          persist-credentials: false
+      - run: |
+          TURN_PASSWORD='test' docker compose config --quiet
+          docker build --platform linux/amd64 -t coturn-test .
+          timeout 60 sh tests/smoke.sh
+
+  publish:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    concurrency: coturn-publish
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
           ref: main
-
-      - name: Generate build number
-        id: generate-build-number
+          fetch-depth: 0
+      - name: Select upstream and next image revision
+        id: prepare
         run: |
-          BUILD="$(date +"%Y%m%d.%H%M%S")"
-          echo "$BUILD" > .github/dependencies/.latest-build
-          echo "build_number=$BUILD" >> $GITHUB_ENV
-          echo "build_number=$BUILD" >> $GITHUB_OUTPUT
-          echo "[LOG] Buildnumber: $BUILD"
-
-      - name: Commit latest build version
+          upstream=$(gh api repos/coturn/coturn/releases --jq \
+            '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith("docker/"))][0]')
+          base=${upstream#docker/}
+          [[ "$upstream" == docker/* && "$base" =~ ^[0-9]+(\.[0-9]+){2,3}-r[0-9]+$ ]]
+          last=$(git tag --list "$base-b*" --sort=-version:refname | head -n 1)
+          revision=1
+          if [[ -n "$last" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+              gh release view "$last" >/dev/null
+              exit 0
+            fi
+            revision=$(( ${last##*-b} + 1 ))
+          fi
+          tag="$base-b$revision"
+          sed -i "s|^FROM ghcr.io/coturn/coturn:.*|FROM ghcr.io/coturn/coturn:$base|" Dockerfile
+          grep -Fx "FROM ghcr.io/coturn/coturn:$base" Dockerfile
+          sed -i "s|image: ghcr.io/buanet/coturn:.*|image: ghcr.io/buanet/coturn:$tag|" docker-compose.yml README.md
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - if: steps.prepare.outputs.tag
+        env:
+          TAG: ${{ steps.prepare.outputs.tag }}
         run: |
-          git config --global user.name 'buanet'
-          git config --global user.email 'info@buanet.de'
-          git pull origin main --rebase
-          git commit -am "new build"
-          git push origin HEAD:main
-
-  build-latest-armv7:
-    name: Build latest armv7 image
-    needs: [create-build-number]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Fetch latest pre-release tag
-        run: |
-          LATESTPRERELEASE="$(curl -sL https://api.github.com/repos/buanet/docker.coturn/releases | jq -r '.[] | select(.prerelease) | .tag_name' | head -n 1)"
-          echo "Latest pre-release tag : $LATESTPRERELEASE"
-          echo "RELEASE_TAG=$LATESTPRERELEASE" >> $GITHUB_ENV
-
-      - name: Checkout repo
-        uses: actions/checkout@v4.1.7
-        with:
-          repository: 'buanet/docker.coturn'
-          ref: ${{ env.RELEASE_TAG }}
-
-      - name: Set job variables
-        run: |
-          VERSION="$(cat .VERSION)"
-          MAJORVERSION="$(cat .VERSION | cut -c 1-2 | sed -r 's#^(.{0})#\1latest-#')"
-          BUILD="${{ needs.create-build-number.outputs.build_number }}"
-          # Log output and export as Github environment variable
-          echo "[LOG] Image Version: latest-$VERSION"
-          echo "version=latest-$VERSION" >> $GITHUB_ENV
-          echo "[LOG] Major Image Version: $MAJORVERSION"
-          echo "majorversion=$MAJORVERSION" >> $GITHUB_ENV
-          echo "[LOG] Buildnumber: $BUILD"
-          echo "build=$BUILD" >> $GITHUB_ENV
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3.2.0
-
-      - name: Set up Docker Buildx
-        id: buildx
-        uses: docker/setup-buildx-action@v3.6.1
-
-      - name: Login to DockerHub (buanet)
-        uses: docker/login-action@v3.3.0
-        with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_PASS }}
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3.3.0
+          TURN_PASSWORD='test' docker compose config --quiet
+          docker build --platform linux/amd64 --build-arg IMAGE_VERSION="$TAG" -t coturn-test .
+          timeout 60 sh tests/smoke.sh
+      - if: steps.prepare.outputs.tag
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
-          username: ${{ secrets.PACKAGES_USER }}
-          password: ${{ secrets.PACKAGES_PASS }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6.6.1
-        with:
-          context: ./
-          file: ./Dockerfile
-          push: true
-          platforms: linux/arm/v7
-          tags: |
-            buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7,
-            ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7,
-
-  build-latest-arm64v8:
-    name: Build latest armv64v8 image
-    needs: [create-build-number]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Fetch latest pre-release tag
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Reserve the version and publish the tested image
+        if: steps.prepare.outputs.tag
+        env:
+          TAG: ${{ steps.prepare.outputs.tag }}
+          BASE: ${{ steps.prepare.outputs.base }}
+          NOTES: ${{ inputs.notes }}
         run: |
-          LATESTPRERELEASE="$(curl -sL https://api.github.com/repos/buanet/docker.coturn/releases | jq -r '.[] | select(.prerelease) | .tag_name' | head -n 1)"
-          echo "Latest pre-release tag : $LATESTPRERELEASE"
-          echo "RELEASE_TAG=$LATESTPRERELEASE" >> $GITHUB_ENV
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Dockerfile docker-compose.yml README.md
+          git diff --cached --quiet || git commit -m "Pin Coturn image $TAG"
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
 
-      - name: Checkout repo
-        uses: actions/checkout@v4.1.7
-        with:
-          repository: 'buanet/docker.coturn'
-          ref: ${{ env.RELEASE_TAG }}
-
-      - name: Set job variables
-        run: |
-          VERSION="$(cat .VERSION)"
-          MAJORVERSION="$(cat .VERSION | cut -c 1-2 | sed -r 's#^(.{0})#\1latest-#')"
-          BUILD="${{ needs.create-build-number.outputs.build_number }}"
-          # Log output and export as Github environment variable
-          echo "[LOG] Image Version: latest-$VERSION"
-          echo "version=latest-$VERSION" >> $GITHUB_ENV
-          echo "[LOG] Major Image Version: $MAJORVERSION"
-          echo "majorversion=$MAJORVERSION" >> $GITHUB_ENV
-          echo "[LOG] Buildnumber: $BUILD"
-          echo "build=$BUILD" >> $GITHUB_ENV
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3.2.0
-
-      - name: Set up Docker Buildx
-        id: buildx
-        uses: docker/setup-buildx-action@v3.6.1
-
-      - name: Login to DockerHub (buanet)
-        uses: docker/login-action@v3.3.0
-        with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_PASS }}
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3.3.0
-        with:
-          registry: ghcr.io
-          username: ${{ secrets.PACKAGES_USER }}
-          password: ${{ secrets.PACKAGES_PASS }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6.6.1
-        with:
-          context: ./
-          file: ./Dockerfile
-          push: true
-          platforms: linux/arm64/v8
-          tags: |
-            buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8,
-            ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8,
-
-  build-latest-amd64:
-    name: Build latest amd64 image
-    needs: [create-build-number]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Fetch latest pre-release tag
-        run: |
-          LATESTPRERELEASE="$(curl -sL https://api.github.com/repos/buanet/docker.coturn/releases | jq -r '.[] | select(.prerelease) | .tag_name' | head -n 1)"
-          echo "Latest pre-release tag : $LATESTPRERELEASE"
-          echo "RELEASE_TAG=$LATESTPRERELEASE" >> $GITHUB_ENV
-
-      - name: Checkout repo
-        uses: actions/checkout@v4.1.7
-        with:
-          repository: 'buanet/docker.coturn'
-          ref: ${{ env.RELEASE_TAG }}
-
-      - name: Set job variables
-        run: |
-          VERSION="$(cat .VERSION)"
-          MAJORVERSION="$(cat .VERSION | cut -c 1-2 | sed -r 's#^(.{0})#\1latest-#')"
-          BUILD="${{ needs.create-build-number.outputs.build_number }}"
-          # Log output and export as Github environment variable
-          echo "[LOG] Image Version: latest-$VERSION"
-          echo "version=latest-$VERSION" >> $GITHUB_ENV
-          echo "[LOG] Major Image Version: $MAJORVERSION"
-          echo "majorversion=$MAJORVERSION" >> $GITHUB_ENV
-          echo "[LOG] Buildnumber: $BUILD"
-          echo "build=$BUILD" >> $GITHUB_ENV
-
-      - name: Set up Docker Buildx
-        id: buildx
-        uses: docker/setup-buildx-action@v3.6.1
-
-      - name: Login to DockerHub (buanet)
-        uses: docker/login-action@v3.3.0
-        with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_PASS }}
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3.3.0
-        with:
-          registry: ghcr.io
-          username: ${{ secrets.PACKAGES_USER }}
-          password: ${{ secrets.PACKAGES_PASS }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6.6.1
-        with:
-          context: ./
-          file: ./Dockerfile
-          push: true
-          platforms: linux/amd64
-          tags: |
-            buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64,
-            ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64,
-
-  create-multiarch-image:
-    runs-on: ubuntu-latest
-    needs: [build-latest-armv7, build-latest-arm64v8, build-latest-amd64, create-build-number]
-    steps:
-      - name: Fetch latest pre-release tag
-        run: |
-          LATESTPRERELEASE="$(curl -sL https://api.github.com/repos/buanet/docker.coturn/releases | jq -r '.[] | select(.prerelease) | .tag_name' | head -n 1)"
-          echo "Latest pre-release tag : $LATESTPRERELEASE"
-          echo "RELEASE_TAG=$LATESTPRERELEASE" >> $GITHUB_ENV
-
-      - name: Checkout repo
-        uses: actions/checkout@v4.1.7
-        with:
-          repository: 'buanet/docker.coturn'
-          ref: ${{ env.RELEASE_TAG }}
-
-      - name: Set job variables
-        run: |
-          VERSION="$(cat .VERSION)"
-          MAJORVERSION="$(cat .VERSION | cut -c 1-2 | sed -r 's#^(.{0})#\1latest-#')"
-          BUILD="${{ needs.create-build-number.outputs.build_number }}"
-          # Log output and export as Github environment variable
-          echo "[LOG] Image Version: latest-$VERSION"
-          echo "version=latest-$VERSION" >> $GITHUB_ENV
-          echo "[LOG] Major Image Version: $MAJORVERSION"
-          echo "majorversion=$MAJORVERSION" >> $GITHUB_ENV
-          echo "[LOG] Buildnumber: $BUILD"
-          echo "build=$BUILD" >> $GITHUB_ENV
-
-      - name: Login to DockerHub (buanet)
-        uses: docker/login-action@v3.3.0
-        with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_PASS }}
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3.3.0
-        with:
-          registry: ghcr.io
-          username: ${{ secrets.PACKAGES_USER }}
-          password: ${{ secrets.PACKAGES_PASS }}
-
-      - name: Create and push multi-platform image
-        run: |
-          docker buildx imagetools create -t buanet/coturn:latest buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
-          docker buildx imagetools create -t ghcr.io/buanet/coturn:latest ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
-          docker buildx imagetools create -t buanet/coturn:${{ env.majorversion }} buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
-          docker buildx imagetools create -t ghcr.io/buanet/coturn:${{ env.majorversion }} ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
-          docker buildx imagetools create -t buanet/coturn:${{ env.version }} buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
-          docker buildx imagetools create -t ghcr.io/buanet/coturn:${{ env.version }} ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
-          docker buildx imagetools create -t buanet/coturn:${{ env.version }}-build.${{ env.build }} buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
-          docker buildx imagetools create -t ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }} ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-armv7 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-arm64v8 ghcr.io/buanet/coturn:${{ env.version }}-build.${{ env.build }}-amd64
+          docker tag coturn-test "ghcr.io/buanet/coturn:$TAG"
+          docker push "ghcr.io/buanet/coturn:$TAG"
+          # Verify public access without the credentials used for publishing.
+          if ! docker --config "$(mktemp -d)" manifest inspect "ghcr.io/buanet/coturn:$TAG" >/dev/null; then
+            echo "::error::Anonymous pull check failed. Check GHCR package visibility before releasing."
+            exit 1
+          fi
+          {
+            echo "Production image: **ghcr.io/buanet/coturn:$TAG** (linux/amd64)"
+            echo
+            echo "${NOTES:-Automated build for Coturn $BASE.}"
+            echo
+            echo "Review the [upstream release](https://github.com/coturn/coturn/releases/tag/docker/$BASE), [image changelog](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/CHANGELOG.md) and [migration guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#upgrading-from-10) before upgrading."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --latest --generate-notes --notes-file "$RUNNER_TEMP/notes.md"
+          docker tag coturn-test "ghcr.io/buanet/coturn:latest"
+          docker push "ghcr.io/buanet/coturn:latest"

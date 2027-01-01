@@ -1,11 +1,13 @@
-stun-turn-server:
-    image: buanet/coturn:latest
+services:
+  coturn:
+    image: ghcr.io/buanet/coturn:4.19.2-r0-b1
     container_name: stun-turn-server
-    restart: always
+    restart: unless-stopped
     network_mode: host
     environment:
-      - LISTENING_IP_ADDRESS=0.0.0.0
-      - EXTERNAL_IP_ADDDRESS=xxx.xxx.xxx.xxx
-      - TURN_PORT=3478
-      - TURN_USERNAME=<user>
-      - TURN_PASSWORD=<passwort>
+      TURN_USERNAME: ${TURN_USERNAME:-stunturn}
+      TURN_PASSWORD: ${TURN_PASSWORD:?Set TURN_PASSWORD in .env}
+      TURN_PORT: ${TURN_PORT:-3478}
+      EXTERNAL_IP_ADDRESS: ${EXTERNAL_IP_ADDRESS:-}
+      LISTENING_IP_ADDRESS: ${LISTENING_IP_ADDRESS:-}
+      DEBUG: ${DEBUG:-false}
