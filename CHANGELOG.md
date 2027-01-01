@@ -1,21 +1,31 @@
-## Changelog
+# Changelog
 
-### Unreleased
-* Move distribution to `ghcr.io/buanet/coturn`. Update existing Compose image references and select a published version.
-* Publish only linux/amd64 images. ARMv7 and ARM64 builds are discontinued.
-* Update Coturn to 4.19.2-r0 and use the upstream non-root runtime.
-* Keep passwords out of startup logs and command arguments. Reuse generated credentials on restart.
-* Restrict private and multicast relay destinations. Review the migration guide before upgrading.
-* Refresh Compose, automate tested builds and retire the `stable` channel. Pin a full upstream-based version and review release notes before upgrading.
+## [4.19.2-r0-b2](https://github.com/buanet/docker.coturn/releases/tag/4.19.2-r0-b2) (2027-01-01)
 
-### v1.0.0
-* pinning to coturn:4.6.3-r3
-* adding docs
-* testing new workflows
-* redefine latest tag
+### Before upgrading
 
-### v0.1.0 (05.03.2025)
-* Testing release (first functional release)
+- Switch to `ghcr.io/buanet/coturn:4.19.2-r0-b2`. Docker Hub and the `stable` tag no longer receive updates. Pin a full version in production.
+- New images support Linux amd64 only. ARMv7 and ARM64 builds have been discontinued.
+- Rotate passwords printed by previous versions. The Compose example now requires a fixed `TURN_PASSWORD`.
+- Check that media endpoints are reachable via public addresses. Private and multicast relay destinations are blocked. See the [migration guide](README.md#upgrading-from-10).
 
-### v0.0.1 (03.03.2025)
-* initial release
+### Changes
+
+- Update the Coturn base image from `4.6.3-r3` to `4.19.2-r0`.
+- Keep passwords out of startup logs and command arguments. Reuse generated passwords when the same container restarts.
+- Show the image version and STUN/TURN addresses in Docker logs.
+- Correct the spelling of `EXTERNAL_IP_ADDRESS` in the Compose example.
+- Run STUN and authenticated TURN tests before publishing versioned images and `latest` to GHCR.
+
+## [v1.0.0](https://github.com/buanet/docker.coturn/releases/tag/v1.0.0) (2025-04-02)
+
+- Pin the Coturn base image to `4.6.3-r3`.
+- Add documentation, test the release workflows and revise the use of the `latest` tag.
+
+## v0.1.0 (2025-03-05)
+
+- First functional test build.
+
+## [v0.0.1](https://github.com/buanet/docker.coturn/releases/tag/v0.0.1) (2025-03-03)
+
+- Initial release.

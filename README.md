@@ -16,7 +16,7 @@ The container runs as `nobody` and logs to Docker. It uses long-term credentials
 
 ## :label: Choosing a version
 
-For production, pin a full version from the [release notes](https://github.com/buanet/docker.coturn/releases). For example, `4.19.2-r0-b1` identifies Coturn image `4.19.2-r0` with wrapper revision `b1`. The Compose file includes an example pin.
+For production, pin a full version from the [release notes](https://github.com/buanet/docker.coturn/releases). For example, `4.19.2-r0-b2` identifies Coturn image `4.19.2-r0` with wrapper revision `b2`. The Compose file includes an example pin.
 
 New images are published only at **`ghcr.io/buanet/coturn`** for Linux on x86-64 (amd64). Use `latest` for testing. The Docker Hub repository and the `stable` tag no longer receive updates.
 
@@ -29,7 +29,7 @@ New images are published only at **`ghcr.io/buanet/coturn`** for Linux on x86-64
 ```yaml
 services:
   coturn:
-    image: ghcr.io/buanet/coturn:4.19.2-r0-b1
+    image: ghcr.io/buanet/coturn:4.19.2-r0-b2
     restart: unless-stopped
     network_mode: host
     environment:
