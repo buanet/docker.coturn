@@ -29,7 +29,7 @@ New images are published only at **`ghcr.io/buanet/coturn`** for Linux on x86-64
 ```yaml
 services:
   coturn:
-    image: ghcr.io/buanet/coturn:4.19.2-r0-b1
+    image: ghcr.io/buanet/coturn:4.19.2-r0-b2
     restart: unless-stopped
     network_mode: host
     environment:

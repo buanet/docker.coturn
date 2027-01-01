@@ -1,6 +1,6 @@
 services:
   coturn:
-    image: ghcr.io/buanet/coturn:4.19.2-r0-b1
+    image: ghcr.io/buanet/coturn:4.19.2-r0-b2
     container_name: stun-turn-server
     restart: unless-stopped
     network_mode: host
